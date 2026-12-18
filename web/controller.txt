@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Tide Dial • personal, non-commercial clock by Jeffrey Dyer
+https://coolcode.ca/tidedial/    https://tides.gc.ca/en/licence-agreement
+This product is not to be used for navigation. This product was made by or
+for the User Jeffrey Dyer and contains intellectual property (Data) of the
+Canadian Hydrographic Service of the Department of Fisheries and Oceans.
+The copyrights in the Data are and remain the property of His Majesty the
+King in Right of Canada and shall not be sold, licensed, leased, assigned
+or given to a third party. The incorporation of the Data in this product
+does not constitute an endorsement or an approval of this product by the
+Canadian Hydrographic Service, the Department of Fisheries and Oceans or
+His Majesty the King in Right of Canada.
+
+This is a software-tested hobby prototype. No physical bench test.
+Use a Raspberry Pi 4 with Build HAT and a SPIKE 45603 on A.
+Secure the shaft and paper hand before starting. Keep clear of the mechanism.
+Check the Pi's clock after boot. Run without options for a no-movement test.
+Use --zero with the bare motor, then disconnect power before fitting the hand
+at HIGH. --quarter should point right. If it points left, add --reverse.
+--drive uses UTC system time, works offline and stops at plan expiry.
+A stopped pointer alone cannot indicate freshness. Keep the console visible.
+"""
+import argparse
+import datetime
+import time
+
+PLAN = __PLAN__
+
+
+def utc(seconds):
+    return datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).isoformat()
+
+
+def position(t):
+    """Clockwise degrees from HIGH, or None outside coverage."""
+    start, high = PLAN['start'], PLAN['high']
+    if t < start:
+        return None
+    for length in PLAN['minutes']:
+        end = start + length * 60
+        if t < end:
+            return (0 if high else 180) + (t - start) * 180 / (end - start)
+        start, high = end, not high
+    return None
+
+
+def drive(motor, reverse=False, clock=time.time, wait=time.sleep):
+    last = None
+    try:
+        while True:
+            now = clock()
+            angle = position(now)
+            if angle is None:
+                print('BEFORE PLAN' if now < PLAN['start'] else 'STALE', '• stopped', utc(now))
+                return
+            print(utc(now), f'{angle:.1f}° clockwise', flush=True)
+            if motor is None:
+                return
+            target = (round(angle) * (-1 if reverse else 1) + 180) % 360 - 180
+            if target != last:
+                motor.run_to_position(target, speed=10)
+                last = target
+            wait(min(30, max(0, PLAN['start'] + sum(PLAN['minutes']) * 60 - clock())))
+    finally:
+        if motor is not None:
+            motor.stop()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument('--drive', action='store_true')
+    action.add_argument('--zero', action='store_true')
+    action.add_argument('--quarter', action='store_true')
+    parser.add_argument('--reverse', action='store_true')
+    args = parser.parse_args()
+    print(__doc__)
+    print('Station', PLAN['station'], utc(PLAN['start']), 'to', utc(PLAN['start'] + sum(PLAN['minutes'])*60))
+    if not any((args.drive, args.zero, args.quarter)):
+        drive(None)
+        return
+    from buildhat import Motor
+    motor = Motor('A')
+    if args.drive:
+        drive(motor,args.reverse)
+    else:
+        try:
+            quarter = -90 if args.reverse else 90
+            motor.run_to_position(quarter if args.quarter else 0, speed=10)
+        finally:
+            motor.stop()
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except KeyboardInterrupt:
+        print('Stopped by operator')

@@ -1,0 +1,8 @@
+{
+  "stations": [
+    {"code":"00490", "name":"Halifax", "zone":"America/Halifax"},
+    {"code":"07735", "name":"Vancouver", "zone":"America/Vancouver"}
+  ],
+  "days": 27,
+  "example": "2026-12-18T10:00Z"
+}
